@@ -3,6 +3,11 @@
 import type { Song } from "../contexts/AudioContext";
 import { fetchBackendRoute } from "./backend-api";
 import { normalizeYouTubeThumbnailUrl } from "./youtube-thumbnails";
+import {
+  captureLikedSongsWrite,
+  captureStoredPlaylistsWrite,
+  runWithLibrarySyncCaptureSuppressed,
+} from "./library-sync-runtime";
 
 export const PLAYLISTS_STORAGE_KEY = "libraryUserPlaylists";
 export const LIKED_SONGS_STORAGE_KEY = "libraryLikedSongs";
@@ -789,6 +794,7 @@ export function writeStoredPlaylists(playlists: StoredPlaylist[]) {
   const normalized = playlists
     .map((playlist) => normalizePlaylist(playlist))
     .filter((playlist): playlist is StoredPlaylist => Boolean(playlist));
+  const previous = readStoredPlaylists();
 
   window.localStorage.setItem(
     PLAYLISTS_STORAGE_KEY,
@@ -796,6 +802,7 @@ export function writeStoredPlaylists(playlists: StoredPlaylist[]) {
   );
   forgetPresentPlaylists(normalized);
   updateSongMetadataCache(normalized.flatMap((playlist) => playlist.songs));
+  captureStoredPlaylistsWrite(previous, normalized);
   emitLocalLibraryUpdated();
 }
 
@@ -1226,12 +1233,14 @@ export function readLikedSongs(): Song[] {
 export function writeLikedSongs(songs: Song[]) {
   if (typeof window === "undefined") return;
   const normalizedSongs = dedupeSongs(songs);
+  const previousSongs = readLikedSongs();
   window.localStorage.setItem(
     LIKED_SONGS_STORAGE_KEY,
     JSON.stringify(normalizedSongs)
   );
   forgetPresentLikedSongs(normalizedSongs);
   updateSongMetadataCache(normalizedSongs);
+  captureLikedSongsWrite(previousSongs, normalizedSongs);
   emitLocalLibraryUpdated();
 }
 
@@ -1385,8 +1394,10 @@ export async function restoreCloudLibrary(
       createRestoredSongSnapshot(ref, knownSongsByKey.get(getCloudTrackRefKey(ref)))
     );
 
-    writeStoredPlaylists(restoredPlaylists);
-    writeLikedSongs(restoredLikedSongs);
+    runWithLibrarySyncCaptureSuppressed(() => {
+      writeStoredPlaylists(restoredPlaylists);
+      writeLikedSongs(restoredLikedSongs);
+    });
     void refreshLocalLibrarySongMetadata().catch(() => {});
     return;
   }
@@ -1411,8 +1422,10 @@ export async function restoreCloudLibrary(
       resolveCloudTrackRef(ref, knownSongsByKey.get(getCloudTrackRefKey(ref)))
     )
   );
-  writeStoredPlaylists(restoredPlaylists);
-  writeLikedSongs(restoredLikedSongs);
+  runWithLibrarySyncCaptureSuppressed(() => {
+    writeStoredPlaylists(restoredPlaylists);
+    writeLikedSongs(restoredLikedSongs);
+  });
 }
 
 function readRecentSongsFromAudioState(): Song[] {
